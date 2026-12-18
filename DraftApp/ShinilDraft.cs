@@ -1,0 +1,91 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+using System.Xml.Serialization;
+public class Draft {
+ public string Type="제출", Receiver="", Via="", School="대전신일여자고등학교", Memo="", Received="", Title="", Body="", Keywords="", Summary="", Disclosure="";
+ public string[] Detail=new string[6];
+ public List<string> References=new List<string>(), Attachments=new List<string>();
+}
+public static class Engine {
+ public static string[] Types={"제출","신청","안내","보고","협조 요청","계획","결과 보고","기타"};
+ public static string[] Fields={"일시","장소","대상","제출기한","제출방법","문의처"};
+ public static string Date(string s){return Regex.Replace(s,@"(?<!\d)(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*(?:[.일])?(?:\s*\(([월화수목금토일])\))?",m=>{DateTime v; if(!DateTime.TryParseExact(m.Groups[1].Value+"-"+m.Groups[2].Value+"-"+m.Groups[3].Value,"yyyy-M-d",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out v))return m.Value;return v.ToString("yyyy. M. d.")+(m.Groups[4].Success?"("+new[]{"일","월","화","수","목","금","토"}[(int)v.DayOfWeek]+")":"");});}
+ public static string KoreanMoney(long n){if(n==0)return "영"; string[] digits={"","일","이","삼","사","오","육","칠","팔","구"},units={"","십","백","천"},big={"","만","억","조","경"};string result="";int group=0;while(n>0){int v=(int)(n%10000);string p="";for(int i=0;i<4;i++){int x=v%10; if(x>0)p=digits[x]+units[i]+p; v/=10;}if(p!="")result=p+big[group]+result;group++;n/=10000;}return result;}
+ public static string Normalize(string s){s=(s??"").Trim();s=Regex.Replace(s,@"\b200(\d{2})(?=년|[./-])","20$1");s=Regex.Replace(s,@"\s*[·ㆍ•]\s*","·");s=Regex.Replace(s,@"AI\s*[/·]\s*디지털","AI·디지털");s=Regex.Replace(s,@"(?<!\d)(\d{1,2}):(\d{2})\s*[~～]\s*(\d{1,2}):(\d{2})",m=>m.Groups[1].Value.PadLeft(2,'0')+":"+m.Groups[2]+"~"+m.Groups[3].Value.PadLeft(2,'0')+":"+m.Groups[4]);s=Date(s);s=Regex.Replace(s,@"(?<![\d가-힣])(?:금\s*)?([\d,]+)\s*원(?!\s*\(금)",m=>{long n;if(!long.TryParse(m.Groups[1].Value.Replace(",",""),out n))return m.Value;return "금"+n.ToString("N0",System.Globalization.CultureInfo.InvariantCulture)+"원(금"+KoreanMoney(n)+"원)";});return s;}
+ public static string Subject(string memo,string type){string s=Normalize(memo).Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()??"○○";s=Regex.Replace(s,@"\s*(교육청에|학교에|담당자에게|교육감에게)\s*"," ");s=Regex.Replace(s,@"(?:이랑|랑|하고)\s+"," 및 ");s=Regex.Replace(s,@"\s*(?:제출합니다|신청합니다|보고합니다|안내합니다|제출|신청|안내|결과 보고|보고|협조 요청|계획)\s*[.!。]*$","").Trim();return s==""?"○○":s;}
+ public static string Generate(Draft d){
+ string subject=Subject(d.Memo,d.Type),prefix=d.Type=="협조 요청"?"협조":d.Type=="결과 보고"?"보고":d.Type=="기타"?"기타":d.Type;
+ d.Title="["+prefix+"] "+subject+" "+d.Type;
+ string action=d.Type=="제출"?"제출합니다.":d.Type=="신청"?"신청합니다.":d.Type=="안내"?"안내하오니 참고하여 주시기 바랍니다.":d.Type=="협조 요청"?"관련하여 다음과 같이 협조하여 주시기 바랍니다.":d.Type=="계획"?"다음과 같이 추진하고자 합니다.":d.Type=="기타"?"다음과 같이 알려드립니다.":"보고합니다.";
+ var b=new StringBuilder();int num=1;
+ var refs=d.References.Where(x=>!string.IsNullOrWhiteSpace(x)).Select(Normalize).ToList();
+ if(refs.Count>0){b.AppendLine("1. 관련: "+refs[0]);for(int i=1;i<refs.Count;i++)b.AppendLine("          "+refs[i]);num++;}
+ string statement="본교는 "+subject+(d.Type=="협조 요청"?"에 ": "을(를) ");
+ // Select Korean object particle based on final Hangul syllable.
+ if(d.Type!="협조 요청"){char ch=subject[subject.Length-1];string particle=ch>='가'&&ch<='힣'?((ch-'가')%28==0?"를":"을"):"을(를)";statement="본교는 "+subject+particle+" ";}
+ b.AppendLine(num+". "+statement+(d.Type=="계획"||d.Type=="협조 요청"?"":"다음과 같이 ")+action);
+ int j=0;string letters="가나다라마바사아자차카타파하";
+ for(int i=0;i<Fields.Length;i++)if(!string.IsNullOrWhiteSpace(d.Detail[i]))b.AppendLine("  "+letters[j++]+". "+Fields[i]+": "+Normalize(d.Detail[i]));
+ var extra=(d.Memo??"").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Skip(1);
+ foreach(string x in extra){string t=Normalize(x);if(t=="")continue;var h=Regex.Match(t,@"^(\d+\)|[가-하]\)|\(\d+\)|\([가-하]\)|[①-⑳]|[㉮-㉻])\s*");if(h.Success&&j>0){string k=h.Groups[1].Value;int depth=Regex.IsMatch(k,@"^\d+\)$")?2:Regex.IsMatch(k,@"^[가-하]\)$")?3:Regex.IsMatch(k,@"^\(\d+\)$")?4:Regex.IsMatch(k,@"^\([가-하]\)$")?5:Regex.IsMatch(k,@"^[①-⑳]$")?6:7;b.AppendLine(new string(' ',depth*2)+k+" "+t.Substring(h.Length));}else{t=Regex.Replace(t,@"^[가-하]\.\s*","");if(j<14)b.AppendLine("  "+letters[j++]+". "+t);else b.AppendLine("    "+(j++-13)+") "+t);}}
+ var att=d.Attachments.Where(x=>!string.IsNullOrWhiteSpace(x)).ToList();
+ if(att.Count>0){b.AppendLine();for(int i=0;i<att.Count;i++){var a=att[i].Trim().TrimEnd('.');b.AppendLine((i==0?"붙임  ":"      ")+(i+1)+". "+a+".");}}
+ d.Body=b.ToString().TrimEnd()+"  끝.";
+ var words=Regex.Matches(subject,@"[가-힣A-Za-z0-9·]+").Cast<Match>().Select(x=>x.Value).Where(x=>x.Length>1&&x!="및").Concat(new[]{d.Type.Replace(" ",""),"학교업무","공문"}).Distinct().Take(5);
+ d.Keywords=string.Join(" ",words.Select(x=>"#"+x));d.Summary=statement+(d.Type=="협조 요청"||d.Type=="계획"?"":"다음과 같이 ")+action;
+ string all=subject+" "+d.Body+" "+d.Received; bool privacy=Regex.IsMatch(all,@"개인정보|학생\s*명단|성명|주민등록|연락처|개인별\s*성적|학생부|계좌번호");bool eval=Regex.IsMatch(all,@"시험지|정답표|평가\s*자료|채점|심사\s*자료|내부\s*검토");
+ d.Disclosure=privacy||eval?"부분공개 추천: "+(privacy?"개인정보 포함 가능성(정보공개법 제9조 제1항 제6호). ":"")+(eval?"평가·내부 검토의 공정성 침해 여부 확인(같은 항 제5호). ":"")+"비공개 부분 분리 가능 여부 및 첨부 실제 내용 확인 필요.":"공개 추천: 입력 내용에 제한 사유가 확인되지 않음. 첨부와 학교 기준 확인 필요.";
+ return Check(d);
+ }
+ public static string Check(Draft d){string all=d.Title+"\n"+d.Body;var log=new List<string>();log.Add(Regex.IsMatch(all,@"\b\d{5,}\s*년|\d{5,}[.\-/]\d")?"⚠ 연도 자리수 확인":"✓ 연도 자리수 검사 통과");bool invalid=false;foreach(Match m in Regex.Matches(all,@"(?<!\d)(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})\.")){DateTime dt;if(!DateTime.TryParseExact(m.Groups[1]+"-"+m.Groups[2]+"-"+m.Groups[3],"yyyy-M-d",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out dt))invalid=true;}log.Add(invalid?"⚠ 유효하지 않은 날짜":"✓ 인식된 날짜의 유효성 검사");log.Add(Regex.IsMatch(all,@"\s[·ㆍ]|[·ㆍ]\s|ㆍ|\s:")?"⚠ 띄어쓰기·가운뎃점 확인":"✓ 가운뎃점·쌍점 기초 검사");
+ var lines=d.Body.Split('\n');bool indent=lines.Any(x=>Regex.IsMatch(x,@"^\s*[가-하]\. ")&&!Regex.IsMatch(x,@"^ {2}[가-하]\. "));int previous=0;foreach(var line in lines){var match=Regex.Match(line,@"^( *)(\d+\.|[가-하]\.|\d+\)|[가-하]\)|\(\d+\)|\([가-하]\)|[①-⑳]|[㉮-㉻])\s");if(!match.Success||line.StartsWith("      ")&&Regex.IsMatch(line,@"^      \d+\."))continue;var k=match.Groups[2].Value;int level=Regex.IsMatch(k,@"^\d+\.$")?0:Regex.IsMatch(k,@"^[가-하]\.$")?1:Regex.IsMatch(k,@"^\d+\)$")?2:Regex.IsMatch(k,@"^[가-하]\)$")?3:Regex.IsMatch(k,@"^\(\d+\)$")?4:Regex.IsMatch(k,@"^\([가-하]\)$")?5:Regex.IsMatch(k,@"^[①-⑳]$")?6:7;if(match.Groups[1].Length!=2*level||level>previous+1)indent=true;previous=level;}log.Add(indent?"⚠ 항목 기호 계층 또는 들여쓰기 확인":"✓ 항목 기호 계층과 두 칸 들여쓰기 검사");
+ log.Add(d.Body.EndsWith("  끝.")&&Regex.Matches(d.Body,@"끝\.").Count==1?"✓ 마지막 글자 뒤 두 칸 + 끝.":"⚠ 끝. 위치 또는 중복 확인");
+ var bad=d.References.Where(x=>!Regex.IsMatch(Normalize(x),@"^[^\r\n]+-\d+\(\d{4}\. \d{1,2}\. \d{1,2}\.\)$")).ToList();log.Add(bad.Count==0?"✓ 관련 공문 형식 검사":"⚠ 관련 공문 형식: "+string.Join(", ",bad));
+ var missing=lines.Where(x=>x.Contains("○○")).Select(x=>x.Trim()).ToList();if(d.Receiver.Contains("○○"))missing.Add("수신");if(d.Title.Contains("○○"))missing.Add("제목");log.Add(missing.Count==0?"✓ ○○ 표시 없음":"⚠ 미확정 항목: "+string.Join(" / ",missing));
+ return string.Join("\r\n",log);}
+ public static List<string> ExtractRefs(string s){var r=new List<string>();foreach(Match m in Regex.Matches(s,@"([가-힣A-Za-z0-9·]+-\d+)\s*\(?\s*(\d{4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*[.일]?)\s*\)?")){string x=m.Groups[1]+"("+Date(m.Groups[2].Value)+")";if(!r.Contains(x))r.Add(x);}return r;}
+ public static string ExtractDeadline(string s){var m=Regex.Match(s,@"(?:제출\s*기한|제출\s*마감|신청\s*기한|제출\s*일시)\s*[:：]?\s*(\d{4}\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}\s*[.일]?(?:\s*\([월화수목금토일]\))?(?:\s*\d{1,2}:\d{2})?)");return m.Success?Date(m.Groups[1].Value):"";}
+}
+public class App:Form{
+ Color navy=Color.FromArgb(24,43,60),teal=Color.FromArgb(0,112,111),paper=Color.FromArgb(245,247,250);
+ ComboBox type=new ComboBox(), receiver=new ComboBox(); TextBox via,memo,received,school,title,body,keywords,summary,disclosure,checks;TextBox[] details=new TextBox[6];DataGridView refs=new DataGridView(),atts=new DataGridView();ListBox saved=new ListBox(); List<string> paths=new List<string>();
+ string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ShinilDraft");
+ FlowLayoutPanel left,right; 
+ public App(){Text="신일 공문서 작성 도우미";ClientSize=new Size(1240,850);MinimumSize=new Size(960,650);StartPosition=FormStartPosition.CenterScreen;Font=new Font("Malgun Gothic",10);BackColor=paper;
+ var banner=new Panel{Dock=DockStyle.Top,Height=76,BackColor=navy};Controls.Add(banner);banner.Controls.Add(new Label{Text="공문서 작성 도우미",ForeColor=Color.White,Font=new Font("Malgun Gothic",21,FontStyle.Bold),AutoSize=true,Location=new Point(24,9)});banner.Controls.Add(new Label{Text="학교 기안문 · 입력 → 초안 생성 → 자체 점검 → 복사",ForeColor=Color.LightGray,AutoSize=true,Location=new Point(26,47)});
+ var split=new SplitContainer{Dock=DockStyle.Fill,SplitterWidth=8,Size=new Size(1240,774)};Controls.Add(split);split.BringToFront();split.Panel1MinSize=380;split.Panel2MinSize=440;split.SplitterDistance=545;
+ left=Pane(split.Panel1);right=Pane(split.Panel2);
+ Heading(left,"01  문서 입력");type.DropDownStyle=ComboBoxStyle.DropDownList;type.Items.AddRange(Engine.Types);type.SelectedIndex=0;Field(left,"문서 종류",type);receiver.Items.AddRange(new object[]{"대전광역시교육감(과학직업정보과장)","대전광역시교육감(중등교육과장)","내부결재"});receiver.SelectedIndex=0;Field(left,"수신 (직접 입력 가능)",receiver);via=TextField(left,"경유 (선택)",false);
+ Heading(left,"관련 공문");Grid(refs,new[]{"부서명-번호","날짜 (예: 2026-11-09)"},new[]{0,0});left.Controls.Add(refs);
+ memo=TextField(left,"핵심 내용 메모 (첫 줄: 핵심 대상, 다음 줄: 세부 내용)",true);memo.Height=95;
+ Heading(left,"세부 항목 (선택)");for(int i=0;i<6;i++)details[i]=TextField(left,Engine.Fields[i],false);
+ Heading(left,"붙임 (파일명 / 부수)");Grid(atts,new[]{"파일명","부수"},new[]{0,1});left.Controls.Add(atts);
+ Heading(left,"설정");school=TextField(left,"학교명",false);school.Text="대전신일여자고등학교";try{if(File.Exists(Path.Combine(root,"school.txt")))school.Text=File.ReadAllText(Path.Combine(root,"school.txt"));}catch{}Button(left,"학교명 저장",()=>{Directory.CreateDirectory(root);File.WriteAllText(Path.Combine(root,"school.txt"),school.Text);MessageBox.Show("설정 저장 완료");});
+ Heading(left,"받은 공문 자동 추출");received=TextField(left,"받은 공문 내용 붙여넣기",true);received.Height=100;Button(left,"관련 번호·날짜·제출기한 추출",Extract);Button(left,"초안 생성 및 점검",Generate,true);
+ Heading(left,"저장된 공문 / 틀");saved.Height=110;left.Controls.Add(saved);Button(left,"선택한 공문 또는 틀 불러오기",LoadSelected);RefreshList();
+ Heading(right,"02  생성 결과 · 직접 편집 가능");Button(right,"초안 생성 및 점검",Generate,true);title=TextField(right,"제목",false);Button(right,"수신 복사",()=>Copy(receiver.Text));Button(right,"제목 복사",()=>Copy(title.Text));body=TextField(right,"본문 (수신·제목 제외)",true);body.Height=280;Button(right,"본문 복사",()=>Copy(body.Text));Button(right,"본문 전체 복사 (수신·경유·제목 포함)",()=>Copy("수신  "+receiver.Text+"\r\n(경유)  "+via.Text+"\r\n제목  "+title.Text+"\r\n\r\n"+body.Text));
+ Heading(right,"03  문서정보");keywords=TextField(right,"키워드",false);Button(right,"키워드 복사",()=>Copy(keywords.Text));summary=TextField(right,"문서요지",true);disclosure=TextField(right,"공개 여부 추천 (최종 판단은 담당자)",true);disclosure.Height=90;
+ Heading(right,"04  자체 점검");checks=TextField(right,"점검 결과 및 수정 내역",true);checks.Height=185;checks.ReadOnly=true;Button(right,"편집 내용 다시 점검",()=>{checks.Text=Engine.Check(Read());});Button(right,"공문 저장",()=>Save(false),true);Button(right,"틀로 저장",()=>Save(true));left.SizeChanged+=(s,e)=>SizePane(left);right.SizeChanged+=(s,e)=>SizePane(right);SizePane(left);SizePane(right);}
+ FlowLayoutPanel Pane(Control host){var p=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoScroll=true,Padding=new Padding(18,10,18,18),BackColor=paper};host.Controls.Add(p);return p;}
+ void SizePane(FlowLayoutPanel p){foreach(Control c in p.Controls)c.Width=Math.Max(250,p.ClientSize.Width-58);}
+ void Heading(FlowLayoutPanel p,string s){p.Controls.Add(new Label{Text=s,Font=new Font("Malgun Gothic",13,FontStyle.Bold),ForeColor=navy,Height=35,Margin=new Padding(0,10,0,0)});}
+ void Field(FlowLayoutPanel p,string label,Control c){p.Controls.Add(new Label{Text=label,ForeColor=navy,Height=24,Margin=new Padding(0,5,0,0)});c.Margin=new Padding(0,0,0,3);p.Controls.Add(c);}
+ TextBox TextField(FlowLayoutPanel p,string label,bool multi){var t=new TextBox{Multiline=multi,ScrollBars=multi?ScrollBars.Vertical:ScrollBars.None,Height=multi?65:30,Font=new Font("Malgun Gothic",10),BorderStyle=BorderStyle.FixedSingle};Field(p,label,t);return t;}
+ void Button(FlowLayoutPanel p,string label,Action a,bool primary=false){var b=new Button{Text=label,Height=36,FlatStyle=FlatStyle.Flat,BackColor=primary?teal:Color.White,ForeColor=primary?Color.White:navy,Margin=new Padding(0,4,0,4)};b.FlatAppearance.BorderColor=Color.FromArgb(205,215,225);b.Click+=(s,e)=>{try{a();}catch(Exception ex){MessageBox.Show(ex.Message,"확인");}};p.Controls.Add(b);}
+ void Grid(DataGridView g,string[] names,int[] kind){g.Height=126;g.BackgroundColor=Color.White;g.BorderStyle=BorderStyle.FixedSingle;g.AutoSizeColumnsMode=DataGridViewAutoSizeColumnsMode.Fill;g.AllowUserToAddRows=true;g.RowHeadersWidth=25;for(int i=0;i<names.Length;i++){DataGridViewColumn c;if(kind[i]==1){var k=new DataGridViewComboBoxColumn();k.Items.AddRange(Enumerable.Range(1,20).Select(x=>(object)x.ToString()).ToArray());c=k;}else c=new DataGridViewTextBoxColumn();c.HeaderText=names[i];g.Columns.Add(c);}g.DataError+=(s,e)=>{e.ThrowException=false;};}
+ string Cell(DataGridViewRow r,int n){return Convert.ToString(r.Cells[n].Value).Trim();}
+ Draft Read(){refs.EndEdit();atts.EndEdit();var d=new Draft{Type=type.Text,Receiver=receiver.Text.Trim(),Via=via.Text,School=school.Text,Memo=memo.Text,Received=received.Text,Title=title.Text,Body=body.Text,Keywords=keywords.Text,Summary=summary.Text,Disclosure=disclosure.Text};for(int i=0;i<6;i++)d.Detail[i]=details[i].Text;foreach(DataGridViewRow r in refs.Rows)if(!r.IsNewRow&&(Cell(r,0)!=""||Cell(r,1)!=""))d.References.Add((Cell(r,0)==""?"○○":Cell(r,0))+"("+(Cell(r,1)==""?"○○":Engine.Date(Cell(r,1)))+")");foreach(DataGridViewRow r in atts.Rows)if(!r.IsNewRow&&Cell(r,0)!="")d.Attachments.Add(Cell(r,0)+" "+(Cell(r,1)==""?"1":Cell(r,1))+"부");return d;}
+ void Generate(){var d=Read();if(string.IsNullOrWhiteSpace(d.Memo))throw new Exception("핵심 내용을 입력해 주세요.");if(d.Receiver==""){receiver.Text="○○";d.Receiver="○○";}string q=Engine.Check(d);string result=Engine.Generate(d);title.Text=d.Title;body.Text=d.Body;keywords.Text=d.Keywords;summary.Text=d.Summary;disclosure.Text=d.Disclosure;var changes=new List<string>();foreach(string v in new[]{d.Memo}.Concat(d.Detail)){if((v??"").Trim()!=Engine.Normalize(v))changes.Add(v+" → "+Engine.Normalize(v));}checks.Text=result+"\r\n\r\n수정 내역: "+(changes.Count==0?"자동 적용된 표기 수정 없음 (공문체·항목 서식 생성).":string.Join("\r\n",changes));}
+ void Copy(string s){if(s!="")Clipboard.SetText(s);}
+ void Extract(){var r=Engine.ExtractRefs(received.Text);var existing=Read().References;int n=0;foreach(var x in r){if(existing.Contains(x))continue;int k=x.IndexOf('(');refs.Rows.Add(x.Substring(0,k),x.Substring(k+1).TrimEnd(')'));n++;}string deadline=Engine.ExtractDeadline(received.Text);if(deadline!=""){if(details[3].Text==""||details[3].Text==deadline||MessageBox.Show("기존 제출기한을 추출값으로 바꿀까요?","확인",MessageBoxButtons.YesNo)==DialogResult.Yes)details[3].Text=deadline;}MessageBox.Show("관련 공문 "+n+"건 추가 / 제출기한: "+(deadline==""?"미검출":deadline)+"\n추출 결과를 원문과 대조해 주세요.");}
+ void Save(bool template){var d=Read();if(d.Title==""||d.Body=="")throw new Exception("초안을 먼저 생성해 주세요.");Directory.CreateDirectory(root);string prefix=template?"틀_":"공문_";string name=Regex.Replace(d.Title,@"[\\/:*?""<>|]","_");if(name.Length>80)name=name.Substring(0,80);string f=Path.Combine(root,prefix+name+"_"+DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+".xml");using(var stream=File.Create(f))new XmlSerializer(typeof(Draft)).Serialize(stream,d);RefreshList();MessageBox.Show(template?"틀 저장 완료":"공문 저장 완료");}
+ void RefreshList(){saved.Items.Clear();paths.Clear();if(!Directory.Exists(root))return;foreach(var f in Directory.GetFiles(root,"*.xml").OrderByDescending(File.GetLastWriteTime)){paths.Add(f);saved.Items.Add(Path.GetFileNameWithoutExtension(f));}}
+ void LoadSelected(){if(saved.SelectedIndex<0)throw new Exception("목록에서 선택해 주세요.");Draft d;using(var f=File.OpenRead(paths[saved.SelectedIndex]))d=(Draft)new XmlSerializer(typeof(Draft)).Deserialize(f);type.Text=d.Type;receiver.Text=d.Receiver;via.Text=d.Via;school.Text=d.School;memo.Text=d.Memo;received.Text=d.Received;for(int i=0;i<6;i++)details[i].Text=d.Detail[i];refs.Rows.Clear();foreach(var x in d.References){int k=x.IndexOf('(');if(k>=0)refs.Rows.Add(x.Substring(0,k),x.Substring(k+1).TrimEnd(')'));}atts.Rows.Clear();foreach(var x in d.Attachments){var m=Regex.Match(x,@"^(.*?)\s+(\d+)부$");if(m.Success)atts.Rows.Add(m.Groups[1].Value,m.Groups[2].Value);}title.Text=d.Title;body.Text=d.Body;keywords.Text=d.Keywords;summary.Text=d.Summary;disclosure.Text=d.Disclosure;checks.Text=Engine.Check(d);}
+ [STAThread]static void Main(string[] args){if(args.Contains("--test")){var d=new Draft{Memo="선도학교 결과보고서랑 정산서 교육청에 제출",Receiver="내부결재"};d.References.Add("과학직업정보과-14447(2026-11-09)");d.Detail[3]="2026-12-15(화)";d.Attachments.Add("결과보고서 1부");d.Attachments.Add("학생 명단 1부");Engine.Generate(d);if(!d.Body.Contains("2026. 11. 9.")||!d.Body.EndsWith("2. 학생 명단 1부.  끝.")||!d.Disclosure.Contains("제6호")||Engine.ExtractRefs("과학직업정보과-14447(2026. 11. 9.)").Count!=1||Engine.Normalize("113,560원")!="금113,560원(금일십일만삼천오백육십원)"||Engine.ExtractDeadline("제출기한: 2026. 12. 15.(화)")!="2026. 12. 15.(화)")Environment.Exit(1);return;}Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);if(args.Contains("--ui-test")){using(var a=new App()){a.CreateControl();a.PerformLayout();}return;}Application.Run(new App());}
+}
